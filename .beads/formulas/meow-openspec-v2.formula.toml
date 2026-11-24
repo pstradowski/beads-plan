@@ -153,6 +153,12 @@ Rules learned from real cycles:
 - Every user-visible trade-off is a numbered decision with alternatives.
 - Record any operator answers in the design as provenance
   ('operator decision 2026-09-06: ntfy over Telegram').
+- Record baseline provenance next to every numeric gate (which commit,
+  data set and run produced the number, and the tolerance it keeps).
+- Operator time is the scarcest resource: every operator-manual step
+  states why an agent cannot do it, what breaks if it is skipped, and
+  which existing check (if any) already covers it. Prefer automating
+  or dropping the step.
 - Write for a reader with NO session context: paths, commands, IPs,
   host aliases inline.
 
@@ -185,6 +191,18 @@ proposal.md and design.md cold and checks:
 - Completeness: are failure modes, rollback, and operator steps
   identified? Is anything chained to a single machine that should
   not be (alerting lesson, 2026-09-06)?
+- Redundancy: for every monitor, gate, role, secret or operator step,
+  name what it catches that nothing else in the design already
+  catches. If nothing, remove it, even when a spec rule seems to
+  require it; cite the rule's intent, not its letter (the 2026-11-24
+  materialy-db lesson: a Postgres monitor duplicated the service's
+  /health, added a role, a secret and a manual operator step, and
+  passed three review rounds because Completeness only ever adds).
+- Derived numbers: every numeric threshold names its baseline
+  (commit, corpus/data hash, run). If anything in this change alters
+  that baseline, the threshold is re-derived in this change (the
+  2026-11-24 R@5 lesson: a gate frozen on a 1477-chunk corpus was run
+  unchanged on 1509 chunks with zero tolerance left, and failed).
 
 Verdict in the bead comment: PASS or FAIL with concrete revision notes.
 On FAIL: bd reopen <draft-pd-bead-id> with the notes attached, revise,
@@ -315,6 +333,10 @@ real gap in the 2026-09-06 audit):
 - [ ] Expected values stated concretely (monitor counts, IDs) so an
       executor can detect drift instead of trusting numbers.
 - [ ] Operator-manual steps marked and surfaced via question beads (--labels human).
+      Each one carries: 'Why operator: <agent cannot because ...>',
+      'If skipped: <what breaks>', 'Already covered by: none | <check>'.
+      A step whose 'Already covered by' is not 'none', or whose 'If
+      skipped' is 'nothing', is a design gap: ask before keeping it.
 - [ ] Rollback / fallback stated where state moves.
 
 Fix gaps by editing the bead descriptions directly (bd update <id> -d).
@@ -348,7 +370,9 @@ Orchestrator duties:
    - 'run quality gates before closing any code bead',
    - 'if an operator input is needed: bd create "Q: ..." --labels human (blocking dep only if it gates everything), then continue
      other ready work — never stall silently',
-   - 'if a bead's facts drift from reality, stop that lane and ask'.
+   - 'if a bead's facts drift from reality, stop that lane and ask';
+     this includes a measured baseline behind a gate (eval reference,
+     counts): re-derive the gate before running it, not after it fails.
 3. One agent walking the dependency chain by default; parallel
    subagents only for lanes the molecule marks independent.
 4. Close this bead when all execution-bead children are closed (the
