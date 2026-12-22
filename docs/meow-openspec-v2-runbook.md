@@ -57,10 +57,33 @@ Orchestrator (the pi session that poured the molecule):
    > `bd create "Q: <question> (change <id>)" --labels human` (+ `bd dep <qid> --blocks <id>` only if it gates everything) and continue other ready
    > work. If a bead's stated facts drift from reality, stop that lane and
    > report. Never commit to main; never force-push.
-3. One agent walking the dependency chain by default; parallel lanes only
-   when the molecule marks them independent.
+   Add the bead ids it may claim (see "Model choice"), and tell it to leave
+   the others alone.
+3. Walk the dependency chain one subagent at a time by default; parallel lanes
+   only when the molecule marks them independent.
 4. Poll `bd ready`/notifications rather than sleep-loops; close the dispatch
    bead when all children are closed.
+
+## Model choice
+
+Compile puts exactly one `model:<alias>` label on every phase bead; dispatch
+passes it to the subagent explicitly, because a subagent otherwise inherits
+the orchestrator's model.
+
+| Variable | Default | Work |
+|---|---|---|
+| `model_light` | `haiku` | mechanical: renames, moving text, simple config or docs edits |
+| `model_standard` | `sonnet` | implementation with a clear spec and tests; also beads with no label |
+| `model_heavy` | `opus` | shared formats, concurrency, risky migrations, security, production state; independent review and verify |
+
+- The hardest task of a section decides its label. If only one task is harder,
+  keep the lower label and have that task reviewed on the heavy model.
+- Consecutive beads with the same label can go to one subagent; a different
+  label starts a fresh one.
+- Two failures of the same quality gate, or a needed design decision: hand the
+  bead to a fresh subagent one model higher and update the label.
+- Override when pouring, e.g. `--var model_standard=opus`.
+- List by model: `bd list --label model:sonnet`.
 
 ## Self-containment checklist (lint step; the only review of compiled beads)
 
@@ -75,6 +98,7 @@ history) can execute it. Audit each bead for:
 5. Concrete expected values (counts, IDs, ports) so drift is detectable.
 6. Operator-manual steps explicitly marked + surfaced via question beads (`--labels human`).
 7. Rollback/fallback stated wherever state moves or services restart.
+8. Exactly one `model:<alias>` label with a one-line reason.
 
 Patch gaps with `bd update <id> -d "<fixed description>"`; never leave
 "context TBD" in a bead. Evidence from the 2026-09-06 audit: 4 of 6 beads

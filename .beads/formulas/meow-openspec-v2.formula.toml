@@ -28,10 +28,15 @@ Changes vs v1:
   6. NEW dispatch step: implementation is handed to subagent(s) with
      fresh context; all code goes to a feature branch; operator inputs
      surface via question beads (--labels human, answered via bd close --comment), never by stalling silently.
-     (Epic is parented under dispatch, whose all-children gate waits for
-     the work; compile itself closes as soon as the beads exist.)
+     (Epic is parented under dispatch, and bd refuses to close a bead
+     with open children, so dispatch waits for the work; compile itself
+     closes as soon as the beads exist.)
   7. verify uses openspec validate --strict; archive only after a human
      acknowledges the verify report.
+  8. Model choice per phase bead: compile labels every phase bead
+     model:<alias> (light / standard / heavy, see the vars), lint checks
+     the label, dispatch spawns each subagent on that model. Reviews and
+     verify run on the heavy model.
 
 Phase ordering:
   explore -> draft-pd -> independent-review -> [GATE pd-review] ->
@@ -53,6 +58,9 @@ change_dir = { required = true, description = "Path to the OpenSpec change direc
 change = { default = "<change>", description = "Change identifier used in titles and descriptions" }
 impl_agent = { default = "pi-executor", description = "Subagent role name for implementation dispatch (fallback: general-purpose)" }
 review_agent = { default = "pi-reviewer", description = "Subagent role name for the independent fresh-context review (fallback: general-purpose)" }
+model_light = { default = "haiku", description = "Model for mechanical work: searches, renames, ticking tasks, simple text or config edits" }
+model_standard = { default = "sonnet", description = "Model for ordinary implementation with a clear spec and tests" }
+model_heavy = { default = "opus", description = "Model for design, shared formats, concurrency, risky migrations, security, independent review and verify" }
 
 #
 # 1. Explore — optional context-gathering phase with no gate.
@@ -178,7 +186,8 @@ description = """
 Runs BEFORE the human gate, so the operator is shown one proposal +
 design that has already survived an independent audit.
 
-A FRESH-CONTEXT reviewer agent ({{review_agent}}) — NOT the session
+A FRESH-CONTEXT reviewer agent ({{review_agent}}, on model
+{{model_heavy}}) — NOT the session
 that drafted the documents, no shared conversation history — reads
 proposal.md and design.md cold and checks:
 
@@ -284,8 +293,8 @@ description = """
 Compile {{change_dir}}/tasks.md into an execution epic with PHASE-LEVEL
 beads (one bead per tasks.md section, strict dependency chain in
 section order), grafted under the molecule's DISPATCH bead — not this
-one. Dispatch carries the all-children gate, so it closes only when the
-execution work is done, while this bead closes as soon as compiling is
+one. bd close refuses a bead with open children, so dispatch closes only
+when the execution work is done (never use --force there), while this bead closes as soon as compiling is
 done (lint depends on it). No beads-plan needed —
 hand-roll:
 
@@ -296,12 +305,25 @@ hand-roll:
        --parent $DISPATCH -p 1 -d "...")
   2. For each '## N. <section>' in tasks.md, in order:
        bd create "Phase N: <section title>" -t task -p 1 --parent $EPIC \
+         --labels "meow:phase,model:<alias>" \
          -d "openspec tasks section N: paste the section's tasks verbatim
              PLUS environment facts (hosts, ssh aliases, paths, commands)
              inline"
   3. Chain: bd dep <bead-N> --blocks <bead-N+1>
   4. Operator-manual steps inside a section stay in that section's bead;
      they get surfaced later via question beads (--labels human).
+  5. Choose the model label of each phase bead, exactly one per bead:
+       model:{{model_light}}  mechanical work with no design choice left:
+         renames, moving text, simple config or documentation edits
+       model:{{model_standard}}  the default: implementation with a clear
+         spec and tests that would catch a mistake
+       model:{{model_heavy}}  shared or on-disk formats, concurrency,
+         migrations that can lose data, security, production state, or
+         anything where a mistake would pass the tests unnoticed
+     The hardest task of the section decides. If only one task is harder
+     than the rest, keep the lower label and write in the bead 'Review
+     task N.M on {{model_heavy}} before closing'. State the reason for
+     the label in one line of the description.
 
 Rules: one bead per section (NOT per task — 4-deep micro-beads from the
 compile-tool era could not be operator-reviewed); every description
@@ -338,6 +360,9 @@ real gap in the 2026-09-06 audit):
       A step whose 'Already covered by' is not 'none', or whose 'If
       skipped' is 'nothing', is a design gap: ask before keeping it.
 - [ ] Rollback / fallback stated where state moves.
+- [ ] Exactly one model:<alias> label, with its one-line reason, and it
+      fits the hardest task of the section (rules in the compile step).
+      Fix with bd label add / bd label remove.
 
 Fix gaps by editing the bead descriptions directly (bd update <id> -d).
 Close with a summary of what was patched. This lint is the only review
@@ -354,7 +379,6 @@ title = "Dispatch implementation to subagent(s) on change/{{change}}"
 type = "task"
 depends_on = ["self-containment-lint"]
 labels = ["meow:phase", "meow:dispatch"]
-waits_for = "all-children"
 description = """
 Starts immediately once lint closes — no human gate. Hand the execution
 epic to implementation subagent(s) and let them run automagically.
@@ -373,17 +397,35 @@ Orchestrator duties:
    - 'if a bead's facts drift from reality, stop that lane and ask';
      this includes a measured baseline behind a gate (eval reference,
      counts): re-derive the gate before running it, not after it fails.
-3. One agent walking the dependency chain by default; parallel
+3. Spawn each subagent on the model named by the bead's model:<alias>
+   label. Pass it explicitly (in Claude Code: the Agent tool's 'model'
+   parameter); without it the subagent inherits the orchestrator's
+   model. A bead with no label runs on {{model_standard}}. A label
+   cannot be changed inside a running agent, so tell each subagent
+   which bead ids it may claim: consecutive beads with the same label
+   go to one agent, a different label starts a fresh one.
+4. Walk the dependency chain one subagent at a time by default; parallel
    subagents only for lanes the molecule marks independent.
-4. Close this bead when all execution-bead children are closed (the
-   compile step parented the epic here; the all-children gate
-   enforces it).
+5. Escalate instead of retrying: when a subagent fails the same quality
+   gate twice, or reports that the bead needs a design decision, stop it
+   and give the bead to a fresh subagent one model higher, with its
+   findings. Update the label and note the reason in a bead comment.
+   If {{model_heavy}} also fails, create a question bead.
+6. Run the 'Review task N.M on ...' notes of a bead with a fresh
+   subagent on the named model before the bead is closed.
+7. Close this bead when all execution-bead children are closed (the
+   compile step parented the epic here; bd close refuses while a child
+   is open, never override it with --force).
 
 AGENT FALLBACK: {{impl_agent}} / {{review_agent}} are role names that
 not every session provides. If the named role is unavailable, use a
 general-purpose subagent with the same prompt (it must still start with
 fresh context), or pour with --var impl_agent=<role> /
 --var review_agent=<role>. Note the substitution in this bead's comment.
+Same for models: in a session without these aliases, pour with
+--var model_light=<m> / model_standard / model_heavy, or map them to the
+nearest available model and note it. If the harness cannot choose a model
+per subagent, say so in the comment and continue on the session's model.
 """
 
 #
@@ -396,7 +438,8 @@ type = "task"
 depends_on = ["dispatch"]
 labels = ["meow:phase", "meow:verify"]
 description = """
-Verification pass on change/{{change}}:
+Verification pass on change/{{change}}, by a FRESH-CONTEXT subagent on
+model {{model_heavy}} that did not implement any phase:
 
 - openspec validate {{change}} --strict (capture output)
 - every tasks.md box ticked; every Sign-off criterion met with
